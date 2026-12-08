@@ -515,7 +515,7 @@ View 默认列（响应节选）：
             },
             {
               "field_name": "attributes.http.response.status_code",
-              "show_if": {"attributes.span_type": ["resource"], "attributes.resource.type": ["xhr", "fetch"]}
+              "show_if": {"attributes.span_type": ["resource"], "attributes.resource.type": ["xhr", "fetch", "iframe"]}
             },
             {"field_name": "attributes.long_task.entry_type", "show_if": {"attributes.span_type": ["long_task"]}},
             {"field_name": "attributes.action.type", "show_if": {"attributes.span_type": ["action"]}},
@@ -543,7 +543,7 @@ View 默认列（响应节选）：
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 全部        | 按每条记录的 `attributes.span_type` 匹配下列规则                                                                                                                                                                           | 混排各类型记录，沿用对应的两行展示                                                                                                                                                                                                                        |
 | View      | `attributes.view.loading_type` → 初始加载<br />`virtual.viewport` → `1440 x 900`<br />`attributes.view.url` → `https://example.com/trace/home`                                                                                                                | <pre>第一行：/trace/home [初始加载] [1440 x 900]<br />--------------------------<br />第二行：https://example.com/trace/home</pre>                                                                                                                          |
-| Resource  | `attributes.resource.type` → `xhr` 或 `js`<br />`attributes.http.request.method` → `POST`（仅 `xhr`、`fetch`）<br />`attributes.http.response.status_code` → `200`（仅 `xhr`、`fetch`）<br />`attributes.url.full` → 资源 URL | xhr、fetch：<pre>第一行：/api/orders [xhr] [POST] [200]<br />--------------------------<br />第二行：https://example.com/api/orders</pre>静态资源：<pre>第一行：main.js [js]<br />--------------------------<br />第二行：https://example.com/main.js</pre> |
+| Resource  | `attributes.resource.type` → `xhr`、`iframe` 或 `js`<br />`attributes.http.request.method` → `POST`（仅 `xhr`、`fetch`）<br />`attributes.http.response.status_code` → `200`（仅 `xhr`、`fetch`、`iframe` 上报时展示）<br />`attributes.url.full` → 资源 URL | xhr、fetch：<pre>第一行：/api/orders [xhr] [POST] [200]<br />--------------------------<br />第二行：https://example.com/api/orders</pre>iframe：<pre>第一行：GET /embed [iframe] [200]<br />--------------------------<br />第二行：https://example.com/embed</pre>静态资源：<pre>第一行：main.js [js]<br />--------------------------<br />第二行：https://example.com/main.js</pre> |
 | Error     | `events.attributes.exception.type` → `TypeError`<br />`status.message` → `Network request failed` | <pre>第一行：Failed to fetch [TypeError]<br />--------------------------<br />第二行：Network request failed</pre> |
 | Vital     | 无标签                                                                                                                                                                                                            | <pre>第一行：INP</pre>                                                                                                                                                                                                                       |
 | Long task | `attributes.long_task.entry_type` → 长动画帧                                                                                                                                                                       | <pre>第一行：long-animation-frame [长动画帧]</pre>                                                                                                                                                                                               |
@@ -1643,7 +1643,7 @@ Action 的状态徽标读取当前 Span 的 `status.code`。取值为 `0`（未�
     ],
     "items": [
       {"field_name": "attributes.view.previous_url_template", "value": "/product/:id/"},
-      {"field_name": "attributes.view.started_at", "value": 1788451565200}
+      {"field_name": "start_time", "value": 1788451565200000}
     ]
   },
   "sections": [
@@ -1895,6 +1895,7 @@ POST /rum/search/timeline/
     {
       "origin_data": {
         "span_id": "34e3b6ff1943346c",
+        "start_time": 1788451565200000,
         "span_name": "/order/submit",
         "attributes": {
           "span_type": "view",
@@ -1905,7 +1906,6 @@ POST /rum/search/timeline/
           "browser.viewport.width": 1440,
           "browser.viewport.height": 900,
           "view.phase": "start",
-          "view.started_at": 1788451565200,
           "view.loading_type": "initial_load"
         }
       },
@@ -2096,14 +2096,14 @@ POST /rum/search/timeline/
 
 #### 2.12.3 展示取值
 
-路径以 `$.` 开头时相对响应根，其余路径相对 `records[]` 中 `span_id` 匹配的记录，`sections.<key>` 表示 `key` 为 `<key>` 的区块。`origin_data.attributes` 中的键可包含点号，例如读取 `origin_data.attributes["view.started_at"]`。
+路径以 `$.` 开头时相对响应根，其余路径相对 `records[]` 中 `span_id` 匹配的记录，`sections.<key>` 表示 `key` 为 `<key>` 的区块。`origin_data.attributes` 中的键可包含点号。
 
 - View 节点
 
 | 展示项 | 字段 | 说明 |
 |--------|------|------|
 | 标题 | `origin_data.span_name` | -- |
-| 时间 | `origin_data.attributes.view.started_at` | 毫秒，展示为 `HH:mm:ss` |
+| 时间 | `origin_data.start_time` | 微秒，展示为 `HH:mm:ss` |
 | 路由类型 | `origin_data.attributes.view.loading_type` | -- |
 | 停留时长 | `sections.key_info.data.duration.display.view.duration` | 毫秒 |
 | Vitals 值 | `sections.web_vitals.data.<metric>.attributes.vital.value` | `<metric>` 取 `ttfb`、`fcp`、`lcp`、`inp`、`cls` |
@@ -2139,7 +2139,7 @@ POST /rum/search/timeline/
 | 会话结束时间 | `$.end_time`                                                                                          | 毫秒时间戳，仅 `$.status = ended` 时展示                  |
 | 页面标题     | `origin_data.attributes.view.url_template`<br />`origin_data.span_name`                               | 优先取页面路径模板，缺失时取 Span 名称                    |
 | 页面链接     | `origin_data.attributes.view.url`                                                                     | 完整 URL                                                  |
-| 进入时间     | `origin_data.attributes.view.started_at`                                                              | 毫秒，展示为 `HH:mm:ss.SSS`                               |
+| 进入时间     | `origin_data.start_time`                                                                               | 微秒，展示为 `HH:mm:ss.SSS`                               |
 | 加载类型     | `sections.key_info.data.loading["attributes.view.loading_type"]`                                      | 展示枚举别名                                              |
 | 加载耗时     | `sections.key_info.data.loading["attributes.view.loading_time"]`                                      | 毫秒                                                      |
 | 页面加载时序 | `sections.loading_timing.data`                                                                        | 首次加载且有时序数据时展示，见 [Span 详情 · View](#7view) |
