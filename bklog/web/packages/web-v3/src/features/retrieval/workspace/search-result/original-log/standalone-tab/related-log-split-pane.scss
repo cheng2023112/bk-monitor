@@ -2,7 +2,7 @@
  * Tencent is pleased to support the open source community by making
  * 蓝鲸智云PaaS平台 (BlueKing PaaS) available.
  *
- * Copyright (C) 2017-2025 Tencent.  All rights reserved.
+ * Copyright (C) 2021 THL A29 Limited, a Tencent company.  All rights reserved.
  *
  * 蓝鲸智云PaaS平台 (BlueKing PaaS) is licensed under the MIT License.
  *
@@ -23,30 +23,63 @@
  * CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
  * IN THE SOFTWARE.
  */
-import { SPAN_TYPE_META } from '../../constants';
 
-/**
- * 链路上下文里 Span 行的类型差异配置。
- * 链路本身与 span 类型无关，只有行内展示随类型变化；新增差异时在 TIMELINE_SPAN_TYPE_CONFIG 补一条即可。
- */
-export interface IRumTimelineSpanTypeConfig {
-  /** 是否在行尾展示 HTTP 状态码 */
-  showStatusCode?: boolean;
-  /** 类型标签文案，入参为 origin_data.attributes，未登记时取 SPAN_TYPE_META 的 label */
-  tagLabel?: (attributes: Record<string, unknown>) => string;
-}
+.bklog-related-log-split-pane {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 
-const TIMELINE_SPAN_TYPE_CONFIG: Record<string, IRumTimelineSpanTypeConfig> = {
-  resource: {
-    showStatusCode: true,
-    tagLabel: attributes => {
-      const resourceType = attributes['resource.type'];
-      return resourceType ? `Resource(${resourceType})` : (SPAN_TYPE_META.resource.label ?? 'Resource');
-    },
-  },
-};
+  &.is-vertical {
+    flex-direction: column;
+  }
 
-/** @description 取 span 类型在链路上下文里的展示配置，未登记的类型走默认展示 */
-export function getTimelineSpanTypeConfig(spanType: string): IRumTimelineSpanTypeConfig {
-  return TIMELINE_SPAN_TYPE_CONFIG[spanType] ?? {};
+  > .bk-resize-layout-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  > .bk-resize-layout-aside {
+    position: relative;
+    flex: none;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--bklog-surface);
+
+    > .bk-resize-layout-aside-content {
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      overflow: auto;
+    }
+
+    > .bk-resize-trigger {
+      position: absolute;
+      z-index: var(--bklog-z-local);
+      background: transparent;
+    }
+  }
+
+  &.is-vertical .bk-resize-trigger {
+    right: 0;
+    left: 0;
+    height: calc(var(--bklog-space-4) + var(--bklog-border-width));
+    cursor: row-resize;
+  }
+
+  &.is-horizontal .bk-resize-trigger {
+    top: 0;
+    bottom: 0;
+    width: calc(var(--bklog-space-4) + var(--bklog-border-width));
+    cursor: col-resize;
+  }
+
+  &.is-bottom .bk-resize-trigger { top: 0; }
+  &.is-top .bk-resize-trigger { bottom: 0; }
+  &.is-left .bk-resize-trigger { right: 0; }
+  &.is-right .bk-resize-trigger { left: 0; }
 }

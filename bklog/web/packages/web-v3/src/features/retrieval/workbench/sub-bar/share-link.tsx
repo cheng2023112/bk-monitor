@@ -284,22 +284,23 @@ export default defineComponent({
 
           <div class='bklog-share-row bklog-share-row--control'>
             <span class='bklog-share-label'>{t('链接有效期')}:</span>
-            <bk-select
+            <t-select
+              clearable
               class='bklog-share-expire'
-              ext-popover-cls='bklog-v3-select-popover'
+              popupProps={{ overlayClassName: 'bklog-native-select-popup bklog-v3-select-popover' }}
               value={expireTime.value}
               onChange={handleExpireTimeChange}
               v-slots={{
                 default: () => expireTimeList.value.map(item => (
-                  <bk-option
-                    id={item.id}
+                  <t-option
+                    value={item.id}
                     key={item.id}
-                    name={item.name}
+                    label={String(item.name ?? item.id ?? '')}
                   >
                     {item.name}
-                  </bk-option>
+                  </t-option>
                 )),
-                extension: () => (
+                panelBottomContent: () => (
                   <label class='bklog-select-panel-footer bklog-share-expire-custom'>
                     <span>{t('自定义')}:</span>
                     <TInput
