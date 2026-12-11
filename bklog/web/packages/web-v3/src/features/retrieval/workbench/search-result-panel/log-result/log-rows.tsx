@@ -45,7 +45,7 @@ import useWheel from '@/shared/composables/use-wheel';
 import { overlayRegistry, resolvePopperPlacementRect } from '@/shared/global/overlay/index';
 import PopInstanceUtil from '@/shared/global/pop-instance-util';
 import { BK_LOG_STORAGE, type FieldInfoItem } from '@/app/state/store.type.ts';
-import { buildHighlightHtml, pageHighlightState, parseResultMarkedText } from '@/features/retrieval/core/page-highlight';
+import { pageHighlightState } from '@/features/retrieval/core/page-highlight';
 import RetrieveHelper, { RetrieveEvent } from '../../../retrieve-helper';
 import ExpandView from '../../components/result-cell-element/expand-view.vue';
 import OperatorTools from '../../components/result-cell-element/operator-tools.vue';
@@ -59,6 +59,7 @@ import useSelectionSearch from '../../hooks/use-selection-search';
 import useTextAction from '../../hooks/use-text-action';
 import LogCell from './log-cell';
 import LogResultException from './log-result-exception';
+import OriginalLogTimeCell from './original-log-time-cell';
 import {
   COLLECTOR_SOURCE_F,
   LOG_SOURCE_F,
@@ -74,7 +75,9 @@ import {
 import RowRender from './row-render';
 import ScrollXBar from '../../components/scroll-x-bar/index';
 import useLazyRender from './use-lazy-render';
+import useRowHoverTools, { getHorizontalWheelDelta } from './use-row-hover-tools';
 import useHeaderRender from './use-render-header';
+import { useResultSettingsViewport } from './use-result-settings-viewport';
 
 import './log-rows.scss';
 
@@ -122,6 +125,12 @@ export default defineComponent({
   setup(props, { emit }) {
     const store = useApplicationStore();
     const { $t } = useLocale();
+    const settingsViewport = useResultSettingsViewport(computed(() => ({
+      expandLongFields: store.storage[BK_LOG_STORAGE.IS_LIMIT_EXPAND_VIEW],
+      parseJson: store.storage[BK_LOG_STORAGE.TABLE_JSON_FORMAT],
+      jsonDepth: store.storage[BK_LOG_STORAGE.TABLE_JSON_FORMAT_DEPTH],
+      formatDate: store.isFormatDate,
+    })));
 
     // —— DOM 引用 ——
     const refRootElement= ref<HTMLElement>();
@@ -136,6 +145,7 @@ export default defineComponent({
     // —— 划词选区状态 ——
     /** mouseup 时固化的选区 Range，供弹层操作回写 / 还原 */
     let savedSelection: Range | null = null;
+    let savedSelectionRow: ResultRow | null = null;
     /** mouseup 时固化的划选原文，避免弹层点击后 live Range 文本漂移 */
     let savedSelectionText = '';
     /** 划选结束时的鼠标坐标，用于多矩形选区里挑最近的定位矩形 */
@@ -146,21 +156,9 @@ export default defineComponent({
     let selectionPopAnchorEl: HTMLElement | null = null;
     /** 是否在行上按下，用于区分行内点击与外部 mouseup */
     let mousedownOnRow = false;
-    /** hover 操作栏延迟隐藏定时器 */
-    let hoverOperatorHideTimer: ReturnType<typeof setTimeout> | null = null;
     /** 字段设置布局变化后的延迟 reflow 定时器列表 */
     const layoutTimers: number[] = [];
-
-    /** 行 hover 浮动操作栏（AI / 全文 / 上下文等）的可见态与定位 */
-    const hoverOperatorState = reactive({
-      visible: false,
-      /** 鼠标或焦点仍在操作栏上时为 true，阻止延迟隐藏 */
-      interacting: false,
-      row: null as ResultRow | null,
-      rowIndex: -1,
-      top: 0,
-      right: 12,
-    });
+    const refHoverOperator = ref<HTMLElement | null>(null);
 
     /**
      * 划词弹层的定位基准是选区矩形，这里实时读取而不是复用一次性快照，
@@ -307,8 +305,8 @@ export default defineComponent({
         }
         if (type === 'add-to-ai') {
           props.handleClickTools?.(type, selectionValue);
-        } else if (type === 'is' && savedSelection && hoverOperatorState.row) {
-          addSelectionToCurrentSearch(savedSelection, hoverOperatorState.row, savedSelectionText);
+        } else if (type === 'is' && savedSelection && savedSelectionRow) {
+          addSelectionToCurrentSearch(savedSelection, savedSelectionRow, savedSelectionText);
         } else if (type === 'highlight') {
           // 仅划词弹层「高亮」：保留整串关键词；跨分词命中由渲染侧拼接匹配保证完整高亮
           const selectionText = selectionValue.trim();
@@ -329,6 +327,7 @@ export default defineComponent({
         if (type === 'is' || type === 'not' || type === 'new-search-page-is') {
           window.getSelection()?.removeAllRanges();
           savedSelection = null;
+          savedSelectionRow = null;
           savedSelectionText = '';
         } else if (savedSelection) {
           const selection = window.getSelection();
@@ -648,9 +647,6 @@ export default defineComponent({
 
     /** 原始日志模式的两列：时间 + 原文 JSON */
     const originalColumns = computed<ResultColumn[]>(() => {
-      const formatDate = store.isFormatDate;
-      // 依赖划词高亮 version，确保时间列在关键字变化后同步重绘
-      void pageHighlightState.version;
       return [
         {
           field: ROW_F_ORIGIN_TIME,
@@ -659,36 +655,14 @@ export default defineComponent({
           align: 'top',
           resize: false,
           minWidth: timeFieldType.value === 'date_nanos' ? 250 : 200,
-          renderBodyCell: ({ row }: { row: ResultRow }) => {
-            const timezone = store.indexItem.timezone;
-            const fieldType = timeFieldType.value;
-            const fieldName = timeField.value;
-            const rawValue = row[fieldName];
-            const formatValue = formatDate
-              ? RetrieveHelper.formatTimeZoneValue(rawValue, fieldType, timezone)
-              : rawValue === null || rawValue === undefined || rawValue === ''
-                ? '--'
-                : rawValue;
-            // formatTimeZoneValue 可能返回 <mark>格式化时间</mark>，需先解析再渲染，避免标签被 escape
-            const { plainText, markRanges } = parseResultMarkedText(formatValue);
-            const displayText = plainText || String(formatValue ?? '');
-
-            return h(
-              'span',
-              {
-                class: 'time-field',
-                // 划词添加到本次检索时，通过 data-field-name 定位真实时间字段
-                'data-field-name': fieldName,
-                // Vue3 h() reads DOM properties directly from the props object.
-                // resultRanges 还原检索结果 mark；同时叠加页面划词高亮。
-                innerHTML: buildHighlightHtml({
-                  text: displayText,
-                  resultRanges: markRanges,
-                }),
-              },
-              [],
-            );
-          },
+          renderBodyCell: ({ row }: { row: ResultRow }) => (
+            <OriginalLogTimeCell
+              value={row[timeField.value]}
+              fieldName={timeField.value}
+              fieldType={timeFieldType.value}
+              timezone={store.indexItem.timezone}
+            />
+          ),
         },
         {
           field: ROW_F_ORIGIN_CTX,
@@ -702,6 +676,7 @@ export default defineComponent({
             return (
               <JsonFormatter
                 class='bklog-column-wrapper'
+                useRowSettings={true}
                 fields={visibleFields.value}
                 jsonValue={row}
                 limitRow={null}
@@ -744,6 +719,7 @@ export default defineComponent({
           return (
             <JsonFormatter
               class='bklog-column-wrapper'
+              useRowSettings={true}
               fields={field}
               jsonValue={getRowFieldValue(row, field)}
               lazyPaint={true}
@@ -1822,6 +1798,8 @@ type?: undefined; class?: undefined;
       target: refRootElement,
       options: { passive: false },
       callback: (event: WheelEvent) => {
+        if (event.ctrlKey) return;
+
         if (shouldPreloadOnScrollDown(event)) {
           isPreloading.value = true;
           loadMoreTableData().finally(() => {
@@ -1829,22 +1807,12 @@ type?: undefined; class?: undefined;
           });
         }
 
-        if (event.shiftKey) {
-          if (hasScrollX.value && refScrollXBar.value) {
-            event.preventDefault();
-            event.stopPropagation();
-            event.stopImmediatePropagation();
-            // 基准位置直接用本地偏移量，不再回读滚动条 scrollLeft，避免读写交替触发强制同步布局
-            scheduleScrollXDelta(event.deltaY || event.deltaX);
-          }
-          return;
-        }
-
-        if (event.deltaX !== 0 && hasScrollX.value) {
+        const horizontalDelta = getHorizontalWheelDelta(event);
+        if (horizontalDelta && hasScrollX.value && refScrollXBar.value) {
           event.preventDefault();
           event.stopPropagation();
           event.stopImmediatePropagation();
-          scheduleScrollXDelta(event.deltaX);
+          scheduleScrollXDelta(horizontalDelta);
         }
       },
     });
@@ -2017,118 +1985,61 @@ type?: undefined; class?: undefined;
     });
 
     // —— 行 hover 浮动操作栏 ——
-    const clearHoverOperatorHideTimer = () => {
-      if (hoverOperatorHideTimer) {
-        clearTimeout(hoverOperatorHideTimer);
-        hoverOperatorHideTimer = null;
-      }
-    };
-
-    const scheduleHideHoverOperator = () => {
-      clearHoverOperatorHideTimer();
-      hoverOperatorHideTimer = setTimeout(() => {
-        if (hoverOperatorState.interacting) {
-          return;
-        }
-        hoverOperatorState.visible = false;
-      }, 80);
-    };
-
-    const activateHoverOperator = () => {
-      hoverOperatorState.interacting = true;
-      clearHoverOperatorHideTimer();
-    };
-
-    const deactivateHoverOperator = () => {
-      hoverOperatorState.interacting = false;
-      scheduleHideHoverOperator();
-    };
-
-    /**
-     * 按行相对视口位置更新浮动操作栏坐标。
-     * 使用 fixed 浮层，避免被 .bklog-result-container overflow 裁切。
-     */
-    const updateHoverOperatorPosition = (rowEl: HTMLElement) => {
-      const rootEl = refRootElement.value;
-      if (!rootEl || !rowEl) {
-        return;
-      }
-
-      const rootRect = rootEl.getBoundingClientRect();
-      const rowRect = rowEl.getBoundingClientRect();
-      const rowPaddingTop = 4;
-      const rowPaddingRight = 12;
-
-      /**
-       * Keep the product motion translate(0, -32px) unchanged.
-       * Render the operator as a fixed overlay so it can move above the first row without being clipped by
-       * .bklog-result-container overflow hidden. Do not clamp the anchor downward: that would make the
-       * floating actions cover the row text and steal text click/selection interactions.
-       */
-      hoverOperatorState.top = rowRect.top + rowPaddingTop;
-      hoverOperatorState.right = Math.max(
-        rowPaddingRight,
-        window.innerWidth - Math.min(rootRect.right, window.innerWidth) + rowPaddingRight,
-      );
-    };
-
-    const handleRowMouseenter = (event: MouseEvent, row: Record<string,any>|null, rowIndex: number) => {
-      clearHoverOperatorHideTimer();
-      hoverOperatorState.interacting = false;
-      hoverOperatorState.row = row;
-      hoverOperatorState.rowIndex = rowIndex;
-      hoverOperatorState.visible = !window?.__IS_MONITOR_TRACE__;
-      updateHoverOperatorPosition(event.currentTarget as HTMLElement);
-    };
-
-    const handleRowMouseleave = () => {
-      scheduleHideHoverOperator();
-    };
+    const hoverTools = useRowHoverTools({
+      root: refRootElement,
+      rowBox: refResultRowBox,
+      toolbar: refHoverOperator,
+      enabled: () => !window.__IS_MONITOR_TRACE__ && !shouldBlockTableRender.value,
+      resolveRow: index => {
+        const row = renderList[index];
+        return row ? { key: row[ROW_KEY], data: row.item } : undefined;
+      },
+    });
+    watch([localUpdateCounter, shouldBlockTableRender], hoverTools.refresh, { flush: 'post' });
 
     const renderHoverOperatorOverlay = () => {
-      if (!hoverOperatorState.row || window?.__IS_MONITOR_TRACE__) {
-        return null;
-      }
+      const hovered = hoverTools.active.value;
+      if (!hovered) return null;
+
+      const { data: row, index } = hovered;
+      const { top, left, below } = hoverTools.position.value;
 
       return (
         <div
+          ref={refHoverOperator}
+          data-testid='retrieve-row-hover-tools'
           class={{
             'bklog-row-hover-operator': true,
-            'is-show': hoverOperatorState.visible,
+            'is-below': below,
           }}
-          style={{
-            top: `${hoverOperatorState.top}px`,
-            right: `${hoverOperatorState.right}px`,
-          }}
-          onFocusin={activateHoverOperator}
-          onFocusout={deactivateHoverOperator}
-          onMouseenter={activateHoverOperator}
-          onMouseleave={deactivateHoverOperator}
+          style={{ top: `${top}px`, left: `${left}px` }}
+          onFocusin={hoverTools.onToolbarFocusIn}
+          onFocusout={hoverTools.onToolbarFocusOut}
         >
           <div class='bklog-row-hover-operator-content'>
-
             <OperatorTools
+              canHandleClick={() => hoverTools.getActive() === hovered}
               handleClick={(type: string, event: MouseEvent) => {
                 if (type === 'ai') {
-                  handleRowAIClcik(event, hoverOperatorState.row, hoverOperatorState.rowIndex);
+                  handleRowAIClcik(event, row, index);
                   return;
                 }
                 if (type === 'fullRow') {
-                  openFullRowViewer(hoverOperatorState.row, hoverOperatorState.rowIndex);
+                  openFullRowViewer(row, index);
                   return;
                 }
                 props.handleClickTools?.(
                   type,
-                  hoverOperatorState.row,
+                  row,
                   indexSetOperatorConfig.value,
-                  ensureTableRowConfig(hoverOperatorState.row, hoverOperatorState.rowIndex).value[ROW_INDEX] + 1,
-                  getRowConfigKey(hoverOperatorState.row, hoverOperatorState.rowIndex),
+                  ensureTableRowConfig(row, index).value[ROW_INDEX] + 1,
+                  getRowConfigKey(row, index),
                 );
               }}
-              index={hoverOperatorState.row[ROW_INDEX] as number}
+              index={row[ROW_INDEX] as number}
               operatorConfig={indexSetOperatorConfig.value}
-              rowData={hoverOperatorState.row}
-              showFullRow={shouldShowFullRowAction(hoverOperatorState.row)}
+              rowData={row}
+              showFullRow={shouldShowFullRowAction(row)}
             />
           </div>
         </div>
@@ -2178,6 +2089,7 @@ type?: undefined; class?: undefined;
 
       RetrieveHelper.setMousedownEvent(e);
       savedSelection = null;
+      savedSelectionRow = null;
       savedSelectionText = '';
     };
 
@@ -2214,6 +2126,7 @@ type?: undefined; class?: undefined;
         const selectionRange = getSelectionRange(refRootElement.value ?? (e.target as Node));
         if (selectionRange && getSelectionTextByRange(selectionRange).length) {
           savedSelection = selectionRange;
+          savedSelectionRow = item;
           selectionAnchorPoint = { x: e.clientX, y: e.clientY };
           selectionReferenceRect = getSelectionReferenceRect(savedSelection, selectionAnchorPoint);
           overlayRegistry.open(selectionOverlayId, { anchor: getSelectionPopAnchor() });
@@ -2295,6 +2208,7 @@ type?: undefined; class?: undefined;
         return null;
       }
 
+      const active = hoverTools.active.value;
       return renderList.map((row, rowIndex) => {
         const renderRow = row.item as Record<string, any>;
         setRowComponentMeta(renderRow, row[ROW_KEY], row.renderMeta);
@@ -2307,13 +2221,12 @@ type?: undefined; class?: undefined;
               'bklog-row-container',
               logLevel ?? 'normal',
               {
-                'is-hover-operator-active': hoverOperatorState.visible && hoverOperatorState.rowIndex === rowIndex,
+                'is-hover-operator-active': active?.key === row[ROW_KEY] && active.data === renderRow,
               },
             ]}
             rowIndex={rowIndex}
+            settingsViewport={settingsViewport}
             onRowMousedown={handleRowMousedown}
-            onRowMouseenter={(e: MouseEvent) => handleRowMouseenter(e, renderRow, rowIndex)}
-            onRowMouseleave={handleRowMouseleave}
             onRowMouseup={(e: MouseEvent) => handleRowMouseup(e, renderRow, rowIndex)}
           >
             {renderRowCells(renderRow, rowIndex)}
@@ -2516,20 +2429,19 @@ type?: undefined; class?: undefined;
     };
 
     onBeforeUnmount(() => {
+      settingsViewport.dispose();
       renderTaskToken += 1;
       paginationRequestToken += 1;
-      clearHoverOperatorHideTimer();
       overlayRegistry.dispose(selectionOverlayId);
       popInstanceUtil.uninstallInstance();
       selectionPopAnchorEl?.remove();
       selectionPopAnchorEl = null;
       savedSelection = null;
+      savedSelectionRow = null;
       requestingTimer && clearTimeout(requestingTimer);
       while (layoutTimers.length) {
         clearTimeout(layoutTimers.pop());
       }
-      hoverOperatorState.visible = false;
-      hoverOperatorState.row = null;
       renderList = Object.freeze([]);
     });
 

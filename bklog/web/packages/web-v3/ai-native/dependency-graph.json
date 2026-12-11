@@ -771,6 +771,7 @@
     "features/retrieval/workbench/search-result-panel/log-result/text-segmentation.tsx",
     "features/retrieval/workbench/search-result-panel/log-result/use-lazy-render.tsx",
     "features/retrieval/workbench/search-result-panel/log-result/use-render-header.ts",
+    "features/retrieval/workbench/search-result-panel/log-result/use-row-hover-tools.ts",
     "features/retrieval/workbench/search-result-panel/panel-util.js",
     "features/retrieval/workbench/search-result-tab/components/dashboard-dialog.scss",
     "features/retrieval/workbench/search-result-tab/components/dashboard-dialog.vue",
@@ -1239,7 +1240,6 @@
     "shared/composables/use-nav-menu.ts",
     "shared/composables/use-resize-observe.ts",
     "shared/composables/use-retrieve-event.ts",
-    "shared/composables/use-retrieve-log-color.ts",
     "shared/composables/use-retrieve-params.ts",
     "shared/composables/use-route.ts",
     "shared/composables/use-router.ts",
@@ -19468,6 +19468,11 @@
     },
     {
       "from": "features/retrieval/workbench/search-result-panel/log-result/log-rows.tsx",
+      "to": "features/retrieval/workbench/search-result-panel/log-result/use-row-hover-tools.ts",
+      "kind": "module"
+    },
+    {
+      "from": "features/retrieval/workbench/search-result-panel/log-result/log-rows.tsx",
       "to": "features/retrieval/workbench/search-result-panel/log-result/use-render-header.ts",
       "kind": "module"
     },
@@ -19649,11 +19654,6 @@
     {
       "from": "features/retrieval/workbench/search-result-tab/index.vue",
       "to": "shared/composables/use-locale.ts",
-      "kind": "module"
-    },
-    {
-      "from": "features/retrieval/workbench/search-result-tab/index.vue",
-      "to": "shared/composables/use-retrieve-log-color.ts",
       "kind": "module"
     },
     {

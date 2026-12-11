@@ -72,7 +72,7 @@
       font-family: var(--table-fount-family);
       font-size: var(--table-fount-size);
       line-height: 32px;
-      color: var(--bklog-retrieve-log-text);
+      color: var(--table-fount-color);
 
       .bklog-row-cell {
         align-self: flex-start;
@@ -503,15 +503,26 @@
     z-index: var(--bklog-z-float-fixed);
     width: max-content;
     min-width: 0;
-    pointer-events: none;
-    opacity: 0;
-    transform: translateX(12px);
-    transition: opacity 0.16s ease-out, transform 0.16s ease-out;
+    overflow: visible;
+    transform: translate(-50%, -100%);
 
-    &.is-show {
-      pointer-events: auto;
-      opacity: 1;
-      transform: translate(0, -32px);
+    &.is-below {
+      transform: translate(-50%, 0);
+    }
+
+    /* 桥接行与工具栏之间的鼠标移动；滚动时工具栏连同命中区一并卸载。 */
+    &::after {
+      position: absolute;
+      top: 100%;
+      right: 0;
+      left: 0;
+      height: var(--bklog-space-4);
+      content: '';
+    }
+
+    &.is-below::after {
+      top: auto;
+      bottom: 100%;
     }
 
     .handle-content {
